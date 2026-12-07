@@ -61,7 +61,7 @@ function wrap(text,maxW,size,font){
 }
 
 /* ================= 저장 ================= */
-const APP_VER='v1.61 · 2026.12.07'; // 배포할 때마다 올림
+const APP_VER='v1.62 · 2026.12.07'; // 배포할 때마다 올림
 const STORE_KEY='siwoo-pipe-v1';
 function loadSave(){try{return JSON.parse(localStorage.getItem(STORE_KEY))||{};}catch(e){return {};}}
 function saveSave(){try{localStorage.setItem(STORE_KEY,JSON.stringify(SAVE));}catch(e){}}
@@ -3380,7 +3380,7 @@ function startLevel(n,retry){
     Object.assign(G,{start:{...sn.start},goal:{...sn.goal},wrapRows:sn.wrapRows.slice(),wrapCols:sn.wrapCols.slice(),req:sn.req,minLen:sn.minLen,
       oneWayTotal:sn.oneWayTotal,keyTotal:sn.keyTotal,masterCross:sn.masterCross,masterPath:sn.masterPath,solution:sn.solution});
   }else{
-    if(!(DF().master&&genMaster(cfg)))genLevel(cfg);if(!G.req)G.req=G.minLen;
+    if(!(SAVE.diff!=='easy'&&genMaster(cfg)))genLevel(cfg);if(!G.req)G.req=G.minLen; // 초보만 예전 방식, 나머지는 크로스가 이득인 맵
     G.snap={level:n,concept:G.concept.id,diff:SAVE.diff,grid:G.grid.map(row=>row.map(c=>({t:c.t,dir:c.dir}))),start:{...G.start},goal:{...G.goal},
       wrapRows:(G.wrapRows||[]).slice(),wrapCols:(G.wrapCols||[]).slice(),req:G.req,minLen:G.minLen,oneWayTotal:G.oneWayTotal,keyTotal:G.keyTotal,
       masterCross:G.masterCross,masterPath:G.masterPath,solution:G.solution};
@@ -3645,9 +3645,13 @@ function noCrossPath(grid,st,req,wr,wc,needK,needO,needX){
   const p0=nx(st.r,st.c,st.dir);return p0?go(p0[0],p0[1],st.dir,0,0,0,0):false;
 }
 function genMaster(cfg){
-  const n=G.level,L=Math.min(28,12+n*2),needWrap=n%3!==1;
-  // 크로스(길이 스스로 겹치는 곳) 최소 개수: 1단계 1개 → 2~3단계 2개 → 4단계부터 3개
-  const minCross=n<=1?1:n<=3?2:3,L2=Math.max(12,L-minCross*2),maxLen=L2+5+minCross*3; // 크로스는 2칸으로 세니까 최소 길이는 그만큼 줄임
+  const n=G.level,M=!!DF().master,hard=SAVE.diff==='hard';
+  // 초고수: 길 밖은 전부 장애물 + 포탈. 중수·고수: 크로스를 쓰면 이득인 '정답 길'을 먼저 만들고, 그 둘레만 장애물로 좁혀 줌 (크로스 강제는 아님)
+  const L=M?Math.min(28,12+n*2):Math.min(26,cfg.target||10),needWrap=M&&n%3!==1;
+  // 크로스(길이 스스로 겹치는 곳) 최소 개수 — 초고수 1→2→3 / 고수 1→2→3 / 중수 1→2
+  const minCross=M?(n<=1?1:n<=3?2:3):hard?(n<=2?1:n<=5?2:3):(n<=3?1:2);
+  const L2=M?Math.max(12,L-minCross*2):Math.max(9,L-minCross),maxLen=L2+(M?5+minCross*3:4+minCross*2); // 크로스는 2칸으로 세니까 최소 길이는 그만큼 줄임
+  const fillFar=M?1:hard?0.75:0.5,fillNear=M?1:hard?0.3:0.12,maxOpen=M?14:24;
   const inb=(r,c)=>r>=0&&c>=0&&r<ROWS&&c<COLS;
   const nOne=cfg.oneWay||0,nKey=cfg.keyReq||0,nCrossReq=cfg.crossReq||0;
   for(let tries=0;tries<600;tries++){
@@ -3693,17 +3697,20 @@ function genMaster(cfg){
     const straight=[];path.forEach(([r,c,inD,od],i)=>{if(i>0&&i<path.length-1&&inD===od&&!crossCells.has(r*COLS+c))straight.push({i,r,c,dir:od});});
     if(straight.length<nOne+nKey+Math.max(0,nCrossReq-crossCells.size))continue;
     const grid=[];for(let r=0;r<ROWS;r++){const row=[];for(let c=0;c<COLS;c++)row.push({t:'R',dir:-1,fills:[],pt:0});grid.push(row);}
+    if(!M){const onP=new Set(path.map(([r,c])=>r*COLS+c));onP.add(sr*COLS+sc);onP.add(goal[0]*COLS+goal[1]);
+      for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){if(onP.has(r*COLS+c))continue;const near=[0,1,2,3].some(d=>onP.has((r+DY[d])*COLS+(c+DX[d]))&&inb(r+DY[d],c+DX[d]));
+        if(Math.random()>=(near?fillNear:fillFar))grid[r][c]=emptyCell();}}
     for(const [r,c] of path)grid[r][c]=emptyCell();
     grid[sr][sc]={t:'S',dir:sd,fills:[],pt:0};grid[goal[0]][goal[1]]={t:'G',dir:goal[2],fills:[],pt:0};
     const pool=straight.sort(()=>Math.random()-0.5),used=[];
     const take=(cnt,t)=>{let k=0;for(const o of pool){if(k>=cnt)break;if(used.some(x=>Math.abs(x.i-o.i)<2))continue;used.push(o);grid[o.r][o.c]={t,dir:o.dir,fills:[],pt:0};k++;}return k;};
     const gotO=take(nOne,'O'),gotK=take(nKey,'K');if(gotO<nOne||gotK<nKey)continue;
     // 미끼 빈칸 몇 개
-    let dec=3,g2=0;while(dec>0&&g2++<200){const r=ri(ROWS),c=ri(COLS);if(grid[r][c].t!=='R')continue;grid[r][c]=emptyCell();dec--;}
+    let dec=M?3:0,g2=0;while(dec>0&&g2++<200){const r=ri(ROWS),c=ri(COLS);if(grid[r][c].t!=='R')continue;grid[r][c]=emptyCell();dec--;}
     // 크로스는 '강제'가 아니라 '효율': 크로스 없이도 목표 개수를 채우는 길이 있어야 함.
     // 없으면 길 옆 장애물을 조금씩 치워서 돌아가는 길을 만들어 줌 (크로스를 쓰면 파이프를 그만큼 아낌)
     if(crossCells.size){const st0={r:sr,c:sc,dir:sd},gl0={dir:goal[2]},wr=[...usedR],wc=[...usedC];let opened=0,okAlt=noCrossPath(grid,st0,path.length,wr,wc,gotK,gotO,Math.min(nCrossReq,crossCells.size));
-      while(!okAlt&&opened<14){const cand=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){if(grid[r][c].t!=='R')continue;if([0,1,2,3].some(d=>{const nr=r+DY[d],nc=c+DX[d];return inb(nr,nc)&&(!grid[nr][nc].t||grid[nr][nc].t==='K'||grid[nr][nc].t==='O');}))cand.push([r,c]);}
+      while(!okAlt&&opened<maxOpen){const cand=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){if(grid[r][c].t!=='R')continue;if([0,1,2,3].some(d=>{const nr=r+DY[d],nc=c+DX[d];return inb(nr,nc)&&(!grid[nr][nc].t||grid[nr][nc].t==='K'||grid[nr][nc].t==='O');}))cand.push([r,c]);}
         if(!cand.length)break;for(let k=0;k<2&&cand.length;k++){const [r,c]=cand.splice(ri(cand.length),1)[0];grid[r][c]=emptyCell();opened++;}
         okAlt=noCrossPath(grid,st0,path.length,wr,wc,gotK,gotO,Math.min(nCrossReq,crossCells.size));}
       if(!okAlt)continue;}
@@ -4032,8 +4039,8 @@ function drawOverlay(){
     const cdTxt=isFinite(cfg.countdown)?`⏱ ${cfg.countdown}초`:'⏱ 시간 제한 없음';
     const crTxt=G.crossReq?`✚ 크로스 파이프 ${G.crossReq}개를 지나가요`:G.keyTotal?cp.keyLine(G.keyTotal):'';
     const lines=G.level===1?[cp.introShort,`🔧 파이프 ${G.req}개 이상`,crTxt,'👆 칸을 누르면 파이프가 놓여요',isFinite(cfg.countdown)?cdTxt:'💧 다 놓으면 [보내기] 버튼!'].filter(Boolean)
-      :[`🔧 파이프 ${G.req}개 이상`,crTxt,cdTxt+(cfg.rocks?` · 🚧 ${cfg.rocks}개`:''),(DF().master?'':G.level===4?'🧭 이제 방향이 바뀌어요!':''),(G.wrapRows.length||G.wrapCols.length)?'🌀 같은 색 벽끝은 서로 이어져요!':'',G.masterCross?`✚ 크로스를 쓰면 파이프 ${G.masterCross}개를 아껴요!`:'',G.oneWayTotal?(G.level===5?'🆕 ➡️ 화살표 파이프를 꼭 지나가요! (화살표 방향으로)':`➡️ 화살표 파이프 ${G.oneWayTotal}개를 꼭 지나가요`):''].filter(Boolean);
-    if(G.level===1&&DF().master){if(G.wrapRows.length||G.wrapCols.length)lines.push('🌀 같은 색 벽끝은 서로 이어져요!');if(G.masterCross)lines.push(`✚ 크로스를 쓰면 파이프 ${G.masterCross}개를 아껴요!`);}
+      :[`🔧 파이프 ${G.req}개 이상`,crTxt,cdTxt+(cfg.rocks&&SAVE.diff==='easy'?` · 🚧 ${cfg.rocks}개`:''),(SAVE.diff==='easy'&&G.level===4?'🧭 이제 방향이 바뀌어요!':''),(G.wrapRows.length||G.wrapCols.length)?'🌀 같은 색 벽끝은 서로 이어져요!':'',G.masterCross?`✚ 크로스를 쓰면 파이프 ${G.masterCross}개를 아껴요!`:'',G.oneWayTotal?(G.level===5?'🆕 ➡️ 화살표 파이프를 꼭 지나가요! (화살표 방향으로)':`➡️ 화살표 파이프 ${G.oneWayTotal}개를 꼭 지나가요`):''].filter(Boolean);
+    if(G.level===1&&SAVE.diff!=='easy'){if(G.wrapRows.length||G.wrapCols.length)lines.push('🌀 같은 색 벽끝은 서로 이어져요!');if(G.masterCross)lines.push(`✚ 크로스를 쓰면 파이프 ${G.masterCross}개를 아껴요!`);}
     const b=panelBox(lines,`${G.level}단계`,fs);
     button(b.x+24,b.y+6,b.w-48,58,cp.goBtn,cp.color,()=>{G.phase='countdown';cp.startSfx();},{size:26,glow:true});
   }else if(ph==='won'){
